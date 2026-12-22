@@ -1,0 +1,61 @@
+=== PAGE 1 ===
+# Summary
+
+SYNTHETIC DEMO DOCUMENT. Every person, company and event in this file is fictional. It exists only to demonstrate a retrieval system.
+
+Eleanor Widdershins joined Crumblewick & Wainscot Demo Retail Ltd. on 5 February 2025 as an Operations Analyst. She worked remotely from Pune on a four-month probation. [PAPER: offer letter]
+
+On 12 May 2025, after 96 days, Crumblewick & Wainscot Demo Retail Ltd. ended her employment. The termination letter, signed by HR Director Benedict Tallowmere, gives one reason: "repeated unprofessional conduct". [PAPER: termination letter]
+
+Eleanor Widdershins says no warning, show cause notice or hearing came before the letter. [SAID] Crumblewick & Wainscot Demo Retail Ltd.'s later written reply says the decision followed "a review of overall performance feedback and concerns". It names no act and no date. [PAPER: reply of 2 June 2025]
+
+She accepts that her probation ended. She disputes the words "unprofessional conduct". On 20 June 2025 she filed a complaint with the state labour office, reference LAB/2025/04417. [PAPER: acknowledgment]
+
+=== PAGE 2 ===
+# Chronology
+
+5 Feb 2025. Eleanor Widdershins starts work. The offer letter sets a four-month probation. Clause 9 lets either side end employment on 15 days' written notice, or pay in place of notice. Clause 12 allows immediate termination for misconduct that has been proven after an inquiry. [PAPER: offer letter]
+
+10 Mar 2025. Her manager Mildred Crumblewick emails written feedback. Strengths: strong spreadsheet skills and quick learning. Areas to work on: weekly reports sometimes late, and she should flag delays earlier. The email does not mention misconduct. [PAPER: email]
+
+28 Apr 2025. Eleanor Widdershins shares a client dashboard with a teammate through her personal email so they can finish work over a weekend. Nobody raises a concern at the time. [SAID]
+
+12 May 2025 (Monday). Termination meeting by video with Mildred Crumblewick and Benedict Tallowmere. No reason is explained in the meeting. [SAID] The termination letter is issued the same day. It takes effect at once and does not mention a notice period or pay in place of notice. [PAPER: termination letter]
+
+=== PAGE 3 ===
+13 May 2025. Eleanor Widdershins emails HR to object to the words "unprofessional conduct" and asks what conduct is alleged. She says she accepts that her probation has ended. [PAPER: sent email]
+
+15 May 2025. She returns her laptop and badge by courier. The courier receipt is dated 15 May 2025. [PAPER: courier receipt]
+
+2 Jun 2025. Crumblewick & Wainscot Demo Retail Ltd. replies in writing for the first time, about three weeks after her email. It says the decision followed "a review of overall performance feedback and concerns" and that the matter is closed. It names no act and no date. [PAPER: reply]
+
+20 Jun 2025. Eleanor Widdershins files a complaint with the state labour office. The acknowledgment gives reference LAB/2025/04417. [PAPER: acknowledgment]
+
+What was paid on exit (final salary, notice pay, any settlement) is not known. [CHECK]
+
+=== PAGE 4 ===
+# Letters we sent
+
+1. 13 May 2025: email to HR. Subject: Objection to termination letter. Eleanor Widdershins writes that no allegation of misconduct was ever put to her and that "unprofessional conduct" is a serious statement that needs an inquiry. She accepts the end of probation and asks HR to withdraw the words or give particulars. [PAPER: sent email]
+
+2. 20 June 2025: complaint to the state labour office. Eleanor Widdershins asks for an inquiry into the basis of the stated reason, withdrawal of the words "unprofessional conduct", and a relieving letter that does not mention misconduct. [PAPER: filed complaint]
+
+=== PAGE 5 ===
+# Their replies and documents
+
+1. 12 May 2025: termination letter. Signed by Benedict Tallowmere, HR Director, for Crumblewick & Wainscot Demo Retail Ltd.. It says: "You are terminated with immediate effect due to repeated unprofessional conduct." It promises full and final settlement of dues and asks Eleanor Widdershins to return company property. It names no act, date or evidence. [PAPER]
+
+2. 2 June 2025: Crumblewick & Wainscot Demo Retail Ltd.'s reply by email from People Operations. It says the decision followed "a review of overall performance feedback and concerns" and that no further action will be taken. It does not say whether a show cause notice or charge was ever served. [PAPER]
+
+=== PAGE 6 ===
+# Open items
+
+The following are not known and must be checked before anyone relies on them. [CHECK]
+
+Whether notice pay or pay in place of notice was paid. The termination letter mentions neither.
+
+Whether anyone at Crumblewick & Wainscot Demo Retail Ltd. treated the 28 April dashboard sharing as a concern. No document mentions it.
+
+Whether Crumblewick & Wainscot Demo Retail Ltd. held any inquiry, and whether any record of it exists.
+
+Whether a relieving letter was ever issued. Eleanor Widdershins says none was.

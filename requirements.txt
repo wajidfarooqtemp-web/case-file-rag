@@ -1,0 +1,4 @@
+fastembed==0.9.1
+numpy
+rank-bm25
+requests
