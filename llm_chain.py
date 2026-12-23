@@ -2,17 +2,27 @@ import os, time
 import requests
 
 BASE = "https://api.groq.com/openai/v1"
+GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"   # Google's OpenAI-compatible endpoint
 COOLDOWN = 60
 _cool = {}
 _dead = set()
 
 
+def _models(var):
+    """'a, b' -> ['a', 'b'] (read from the environment variable named var)."""
+    return [m.strip() for m in os.environ.get(var, "").split(",") if m.strip()]
+
+
 def candidates():
+    """Providers in the order they are tried: Groq models first, Gemini only as a backup."""
+    out = []
     key = os.environ.get("GROQ_API_KEY", "").strip()
-    if not key:
-        return []
-    models = [m.strip() for m in os.environ.get("GROQ_MODELS", "").split(",") if m.strip()]
-    return [("groq", BASE, key, m) for m in models]
+    if key:
+        out += [("groq", BASE, key, m) for m in _models("GROQ_MODELS")]
+    gkey = os.environ.get("GEMINI_API_KEY", "").strip()
+    if gkey:
+        out += [("gemini", GEMINI_BASE, gkey, m) for m in _models("GEMINI_MODELS")]
+    return out
 
 
 def _body(model, prompt, effort, json_mode):
@@ -31,7 +41,7 @@ def _body(model, prompt, effort, json_mode):
 def complete(prompt, timeout=90, rounds=2, effort="medium", json_mode=False):
     cands = candidates()
     if not cands:
-        raise RuntimeError("No GROQ_API_KEY or GROQ_MODELS found in .env")
+        raise RuntimeError("No provider configured: set GROQ_API_KEY + GROQ_MODELS (and optionally GEMINI_API_KEY + GEMINI_MODELS)")
 
     errors = []
     for rnd in range(rounds):
@@ -59,6 +69,8 @@ def complete(prompt, timeout=90, rounds=2, effort="medium", json_mode=False):
                 choice = (data.get("choices") or [{}])[0]
                 text = (choice.get("message") or {}).get("content")
                 if text and text.strip():
+                    if name == "gemini":     # make the backup visible: the prompt (with case passages) went to Google
+                        print(f"NOTE: answered by {tag} (backup). This prompt was sent to Google.", flush=True)
                     return text, tag
 
                 detail = str(data.get("error") or "empty reply")[:150]
