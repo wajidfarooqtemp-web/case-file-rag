@@ -4,7 +4,7 @@ A Python retrieval augmented generation project for answering questions about st
 
 ## Demo
 
-Live demo: add the deployed URL here.
+Live demo: https://case-file-rag.onrender.com
 
 The demo uses a fictional case file and a smaller embedding model. The local setup supports a larger embedding model, reranking and the agent. The hosted demo configuration uses direct answers by default. Agent mode is available in the project; whether it runs on the hosted site depends on its configuration.
 
