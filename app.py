@@ -1,7 +1,8 @@
-import hmac, json, os, threading, time
+import base64, hashlib, hmac, json, os, threading, time
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 
 def _load_env(path=".env"):
@@ -24,6 +25,9 @@ PUBLIC_DEMO = os.environ.get("PUBLIC_DEMO", "0") == "1"
 PER_IP_MIN, PER_IP_DAY, GLOBAL_DAY = 5, 40, 300
 CORPUS_LABEL = "demo" if Path(os.environ.get("CORPUS_DIR", ".")).name == "demo" else "your case"
 
+STATS_TOKEN = os.environ.get("STATS_TOKEN", "")
+if STATS_TOKEN and len(STATS_TOKEN) < 16:
+    raise SystemExit("STATS_TOKEN must be at least 16 characters.")
 if PASSWORD and len(PASSWORD) < 8:
     raise SystemExit("APP_PASSWORD must be at least 8 characters.")
 if not PASSWORD and not PUBLIC_DEMO:
@@ -31,8 +35,6 @@ if not PASSWORD and not PUBLIC_DEMO:
 if PUBLIC_DEMO and os.environ.get("CORPUS_DIR", ".") in ("", "."):
     raise SystemExit("PUBLIC_DEMO=1 needs CORPUS_DIR=demo, so private data can never be served publicly.")
 
-CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; "
-       "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 state = {"rag": None, "error": ""}
 lock = threading.Lock()
 rl_lock = threading.Lock()
@@ -78,6 +80,49 @@ def answer(q):
         import agent
         return agent.auto(q)
     return state["rag"].answer(q)
+
+
+# ---- anonymous usage counts -------------------------------------------------------------------
+# We never store an IP address. Each visitor becomes a short hash of (random per-start secret + today's date + IP),
+# so the same person is counted once per day, and the hash cannot be turned back into an address.
+SALT = os.urandom(16)
+stats_lock = threading.Lock()
+stats = {"since": time.strftime("%Y-%m-%d %H:%M"), "page_views": 0, "questions": 0, "blocked_by_limit": 0,
+         "models": {}, "days": {}}          # days: {"2026-12-24": {visitor_hash: country_code}}
+
+
+def visitor_id(ip):
+    return hashlib.sha256(SALT + date.today().isoformat().encode() + ip.encode()).hexdigest()[:8]
+
+
+def country_of(headers):
+    """Two-letter country code if the host's edge network supplies one (Cloudflare's CF-IPCountry), else '??'."""
+    c = (headers.get("CF-IPCountry") or "").strip().upper()
+    return c if len(c) == 2 and c.isalpha() else "??"
+
+
+def record(kind, vid, ctry, model=""):
+    with stats_lock:
+        stats[kind] += 1
+        if model:
+            stats["models"][model] = stats["models"].get(model, 0) + 1
+        day = stats["days"].setdefault(date.today().isoformat(), {})
+        if len(day) < 5000:
+            day[vid] = ctry
+        for old in sorted(stats["days"])[:-7]:      # keep one week only
+            del stats["days"][old]
+
+
+def summary():
+    with stats_lock:
+        days = {}
+        for d, vis in stats["days"].items():
+            by = {}
+            for c in vis.values():
+                by[c] = by.get(c, 0) + 1
+            days[d] = {"unique_visitors": len(vis), "countries": dict(sorted(by.items(), key=lambda kv: -kv[1]))}
+        return {"since": stats["since"], "page_views": stats["page_views"], "questions": stats["questions"],
+                "blocked_by_limit": stats["blocked_by_limit"], "models": dict(stats["models"]), "days": days}
 
 
 def allowed(ip):
@@ -181,7 +226,7 @@ footer a{color:var(--ink)}
     </div>
   </div>
 </section>
-<footer><span>A research aid, not legal advice. Check every cited source.</span><a href="https://github.com/wajidfarooqtemp-web/case-file-rag.git" id="gh" hidden>Code on GitHub</a></footer>
+<footer><span>A research aid, not legal advice. Check every cited source.</span><a href="https://github.com/wajidfarooqtemp-web/case-file-rag" id="gh" hidden>Code on GitHub</a></footer>
 </div>
 <script>
 const log = document.getElementById("log"), q = document.getElementById("q"), b = document.getElementById("b"), pwin = document.getElementById("pwin");
@@ -246,7 +291,21 @@ document.getElementById("f").addEventListener("submit", async e => {
 </script></body></html>'''
 
 
+def _csp_hash(text):
+    """CSP hash source: 'sha256-' + base64 of the SHA-256 of the exact inline text. The browser runs an
+    inline script/style only if its text hashes to a value listed in the policy, so injected code is refused."""
+    return "'sha256-" + base64.b64encode(hashlib.sha256(text.encode("utf-8")).digest()).decode() + "'"
+
+
+_script = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
+_style = PAGE.split("<style>", 1)[1].split("</style>", 1)[0]
+CSP = (f"default-src 'none'; script-src {_csp_hash(_script)}; style-src {_csp_hash(_style)}; font-src data:; "
+       "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
 class H(BaseHTTPRequestHandler):
+    timeout = 20          # drop connections that stall (slow-client attacks)
+
     def log_message(self, *a):
         pass
 
@@ -259,8 +318,14 @@ class H(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy", CSP)
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        if PUBLIC_DEMO:
+            self.send_header("Strict-Transport-Security", "max-age=31536000")   # browsers ignore it on plain http
         self.end_headers()
-        self.wfile.write(data)
+        if self.command != "HEAD":          # a HEAD request wants the headers only
+            self.wfile.write(data)
 
     def _json(self, code, obj):
         self._send(code, json.dumps(obj), "application/json")
@@ -270,9 +335,20 @@ class H(BaseHTTPRequestHandler):
         return parts[0] if parts else self.client_address[0]
 
     def do_GET(self):
-        path = self.path.split("?")[0]
+        url = urlparse(self.path)
+        path = url.path
         if path in ("/", "/index.html"):
+            if self.command == "GET":                  # not HEAD probes from monitors
+                vid, ctry = visitor_id(self._ip()), country_of(self.headers)
+                record("page_views", vid, ctry)
+                print(time.strftime("%H:%M:%S"), f"| visit | visitor {vid} | country {ctry}", flush=True)
             self._send(200, PAGE, "text/html")
+        elif path == "/stats":
+            tok = self.headers.get("X-Stats-Token") or (parse_qs(url.query).get("token") or [""])[0]
+            if STATS_TOKEN and hmac.compare_digest(tok.encode("utf-8"), STATS_TOKEN.encode("utf-8")):
+                self._json(200, summary())
+            else:
+                self._json(404, {"error": "not found"})
         elif path == "/config":
             self._json(200, {"needs_password": bool(PASSWORD), "demo": PUBLIC_DEMO, "corpus": CORPUS_LABEL})
         elif path == "/healthz":
@@ -280,9 +356,13 @@ class H(BaseHTTPRequestHandler):
         else:
             self._json(404, {"error": "not found"})
 
+    do_HEAD = do_GET        # uptime monitors often probe with HEAD
+
     def do_POST(self):
         if self.path != "/ask":
             return self._json(404, {"error": "not found"})
+        if not self.headers.get("Content-Type", "").lower().startswith("application/json"):
+            return self._json(415, {"error": "Unsupported media type"})
         if state["rag"] is None:
             if state["error"]:
                 return self._json(500, {"error": "Startup failed: " + state["error"]})
@@ -304,7 +384,10 @@ class H(BaseHTTPRequestHandler):
         if not q:
             return self._json(400, {"error": "Empty question"})
         msg = allowed(self._ip()) if PUBLIC_DEMO else None   # no limits on your own private use
+        vid, ctry = visitor_id(self._ip()), country_of(self.headers)
         if msg:
+            record("blocked_by_limit", vid, ctry)
+            print(time.strftime("%H:%M:%S"), f"| blocked by rate limit | visitor {vid} | country {ctry}", flush=True)
             return self._json(429, {"error": msg})
         history = [{"q": str(h["q"])[:500], "a": str(h["a"])[:2000]}
                    for h in (req.get("history") or [])[-4:]
@@ -317,8 +400,11 @@ class H(BaseHTTPRequestHandler):
         except Exception as e:
             print(time.strftime("%H:%M:%S"), "| LLM error:", str(e)[:200], flush=True)
             return self._json(503, {"error": "The AI service is busy. Try again in a minute."})
-        print(time.strftime("%H:%M:%S"), f"| answered in {time.time() - t0:.1f}s | cited {len(res['cited'])} of {len(res['labels'])} sources"
-              f" | warnings {len(res['warnings'])}" + (" | rewritten" if sq != q else "")
+        model = llm_chain.LAST["tag"] or "unknown"
+        record("questions", vid, ctry, model)
+        print(time.strftime("%H:%M:%S"), f"| answered in {time.time() - t0:.1f}s | model {model}"
+              f" | cited {len(res['cited'])} of {len(res['labels'])} sources | warnings {len(res['warnings'])}"
+              + (" | rewritten" if sq != q else "") + f" | visitor {vid} | country {ctry}"
               + ("" if PUBLIC_DEMO else f" | Q: {q[:80]}"), flush=True)
         self._json(200, {"answer": res["answer"], "sources": res["labels"], "cited": res["cited"],
                          "asked_as": sq, "warnings": res["warnings"]})

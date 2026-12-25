@@ -1,4 +1,4 @@
 fastembed==0.9.1
-numpy
-rank-bm25
-requests
+numpy==2.5.5
+rank-bm25==0.2.2
+requests==2.34.2

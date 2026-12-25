@@ -39,7 +39,7 @@ The agent can make additional searches or read a page range before answering. A 
 | `rag.py` | Retrieve passages and generate cited answers |
 | `tools.py` | Provide search and page reading tools |
 | `agent.py` | Route questions and run the agent loop |
-| `llm_chain.py` | Connect to the language model provider |
+| `llm_chain.py` | Connect to the language model providers, with automatic fallback to a backup provider |
 | `build_demo.py` | Build the fictional demo index |
 | `app.py` | Run the browser interface |
 | `test_guard.py` | Test the answer checks |
@@ -79,7 +79,28 @@ Run `python agent.py` to use the agent interface.
 
 ## Privacy and safety
 
-The public demo runs only on a fictional document. The original case file, its index and its logs are not in this repository. The model API key is held by the host as an environment variable, never in the code. In public mode (`PUBLIC_DEMO=1`) the app refuses to start if `CORPUS_DIR` is unset or points at the project folder. This is a second safeguard, because no private data is in this repository at all. Requests are rate limited per visitor and per day, with a global daily cap. Answers are checked for citations, unsupported figures, firm negative claims and prompt leaks. These checks reduce errors but cannot catch every one.
+The public demo runs only on a fictional document, so the hosted demo sends only fictional text to the language model providers. The original case file, its index and its logs are not in this repository. API keys are held by the host as environment variables, never in the code. In public mode (`PUBLIC_DEMO=1`) the app refuses to start if `CORPUS_DIR` is unset or points at the project folder. This is a second safeguard, because no private data is in this repository at all. Requests are rate limited per visitor and per day, with a global daily cap. Answers are checked for citations, unsupported figures, firm negative claims and prompt leaks. These checks reduce errors but cannot catch every one.
+
+## Security
+
+The web app is a small standard-library Python server. Its design follows the OWASP Top 10 and the OWASP Top 10 for LLM applications.
+
+| Risk | What the app does |
+| --- | --- |
+| Cross-site scripting (injection) | All text from users and from the model is inserted with `textContent`, never as HTML. A strict Content Security Policy allows only the page's own script and style, identified by hash, and blocks everything else. |
+| Security misconfiguration | Headers set on every response: Content Security Policy, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, and HSTS on the hosted demo. Responses are not cached. Errors shown to users are generic. |
+| Broken access control | Private mode needs a password, compared in constant time with a delay after a wrong try. The public demo refuses to start unless `CORPUS_DIR` points away from the project folder. |
+| Insecure design, resource abuse | Request size limit, question length limit, JSON content type required, connection timeout, per-visitor and global daily rate limits. |
+| Secrets | Keys exist only in environment variables. A publishing script scans every file for banned words and key-like text before anything is copied to the public folder. |
+| Vulnerable components | Direct dependencies are pinned. A dependency audit (`pip-audit`) reported one issue, in the image library Pillow, which this app never uses for images. No fixed release existed at the time. |
+| Prompt injection (LLM) | Retrieved text is passed to the model as data, with instructions to ignore commands inside it. A stress test includes a hostile instruction hidden in a source passage. |
+| Insecure output handling (LLM) | Model output is shown as plain text, and answers are checked for missing citations, unsupported figures and prompt leaks. |
+
+Known limits: the per-visitor rate limit trusts the forwarded address header and could be bypassed by a determined client, so the global daily cap is the real backstop. Counts are kept in memory and reset when the service restarts. The checks reduce errors but cannot catch every one.
+
+## Usage counts
+
+The app keeps anonymous counts only: page views, questions, which model answered, and an approximate country when the host supplies one. A visitor is a short one-way hash that changes every day. IP addresses and question text are not stored by the app. The hosting platform may keep its own access logs.
 
 ## Hosted demo
 

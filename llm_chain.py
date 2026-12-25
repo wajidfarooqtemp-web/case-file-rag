@@ -6,6 +6,7 @@ GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"   # Goog
 COOLDOWN = 60
 _cool = {}
 _dead = set()
+LAST = {"tag": ""}          # which provider/model wrote the most recent answer (read by app.py for its log)
 
 
 def _models(var):
@@ -71,6 +72,7 @@ def complete(prompt, timeout=90, rounds=2, effort="medium", json_mode=False):
                 if text and text.strip():
                     if name == "gemini":     # make the backup visible: the prompt (with case passages) went to Google
                         print(f"NOTE: answered by {tag} (backup). This prompt was sent to Google.", flush=True)
+                    LAST["tag"] = tag
                     return text, tag
 
                 detail = str(data.get("error") or "empty reply")[:150]
