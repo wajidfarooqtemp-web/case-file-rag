@@ -16,6 +16,10 @@ OPINION_WORDS = re.compile(
 HEDGES = ("position is", "'s position", "can argue", "could argue", "argues", "argue that", "according to",
           "the lawyer version", "no document in the file", "no document shows", "rests only",
           "still needs", "[said]", "[oral]", "[check]", "[confirm]", "unconfirmed")
+NONRESPONSE = re.compile(
+    r"\b(?:has|have|had|did|does)\s+not\s+(?:ever\s+|yet\s+)?(?:respond|responded|reply|replied|answer|answered)\b"
+    r"|\bnever\s+(?:responded|replied|answered)\b|\bno\s+(?:reply|response)\b|\bunanswered\b"
+    r"|\bwithout\s+(?:a\s+)?(?:reply|response)\b", re.I)
 QUOTE = re.compile(r"[\u201c\"]([^\u201d\"]{12,}?)[\u201d\"]")
 MIN_QUOTE_WORDS = 3
 
@@ -48,6 +52,41 @@ def check_quotes(text, chunks):
     return (["quoted words not found word for word in the sources: " + " || ".join(bad[:2])] if bad else [])
 
 
+def repair_quotes(text, chunks):
+    """Remove the quotation marks around words that are not word for word in the sources.
+    The words stay, but they no longer pretend to be a quotation. Returns (new_text, how_many)."""
+    pool = " " + _words(" ".join(c["text"] for c in chunks)) + " "
+    count = [0]
+
+    def fix(m):
+        for piece in re.split(r"\u2026|\.\.\.", m.group(1)):
+            w = _words(piece)
+            if len(w.split()) >= MIN_QUOTE_WORDS and " " + w + " " not in pool:
+                count[0] += 1
+                return m.group(1)                  # same words, no quotation marks
+        return m.group(0)
+    return QUOTE.sub(fix, text), count[0]
+
+
+ORG_WORDS = {"limited", "private", "technologies", "company", "india", "ltd", "inc", "office", "commissioner",
+             "department", "authority", "bank", "services", "team"}
+
+
+def check_roles(text, chunks):
+    """'Name (Role)' in the answer: the role words must appear near that name somewhere in the sources.
+    Only person-sized names (2 or 3 capitalised words, none an organisation word) are judged."""
+    pool = _words(" ".join(c["text"] for c in chunks)).split()
+    bad = []
+    for name, role in re.findall(r"((?:[A-Z][a-z]+ ){1,4}[A-Z][a-z]+) \(([^)]{2,40})\)", unicodedata.normalize("NFKC", text)):
+        n, r = _words(name).split(), set(_words(role).split())
+        if len(n) > 3 or ORG_WORDS & set(n):
+            continue
+        spots = [i for i in range(len(pool) - len(n) + 1) if pool[i:i + len(n)] == n]
+        if spots and not any(r <= set(pool[max(0, i - 25):i + len(n) + 25]) for i in spots):
+            bad.append(f"{name} ({role})")
+    return (["a role in the answer is not next to that name in the sources: " + ", ".join(bad[:3])] if bad else [])
+
+
 def check_company_sources(text, chunks):
     """A sentence about what the company or HR said must cite at least one source of their own."""
     sents = _sentences(text)
@@ -71,12 +110,60 @@ def check_opinions(text):
     return (["a conclusion is stated as fact, not as the employee's argument: " + " || ".join(flagged[:2])] if flagged else [])
 
 
-def check(text, chunks):
+def check_nonresponse(text):
+    """'Has not responded' is often wrong or incomplete: a late reply is still a reply."""
+    sents = _sentences(text)
+    flagged = [s.strip()[:80] for i, s in enumerate(sents) if NONRESPONSE.search(s) and not _hedged(sents, i)]
+    return (["says there was no reply or response; check who, when and until when, because a late reply is still a reply: "
+             + " || ".join(flagged[:2])] if flagged else [])
+
+
+SHORT_MONTHS = {"jan": "january", "feb": "february", "mar": "march", "apr": "april", "jun": "june", "jul": "july",
+                "aug": "august", "sep": "september", "sept": "september", "oct": "october", "nov": "november",
+                "dec": "december"}
+DATE = re.compile(r"\b(\d{1,2})\s+([A-Za-z]{3,9})\s+(\d{4})\b")
+MISSING = re.compile(r"not (?:provided|detailed|reproduced|included|shown|stated|available)|no content|"
+                     r"not in the sources|not among the sources|no document in the file shows what|exact wording", re.I)
+
+
+def _dates(text):
+    out = set()
+    for d, mon, y in DATE.findall(unicodedata.normalize("NFKC", text)):
+        m = mon.lower()
+        out.add((int(d), SHORT_MONTHS.get(m, m), int(y)))
+    return out
+
+
+def check_gaps(text, chunks, all_chunks):
+    """If a line says 'content not provided' for a date, but the file has a section for that date that was
+    never sent to the model, say so. This catches 'not in the sources' that is really 'not retrieved'."""
+    sent = {c["text"] for c in chunks}
+    found = []
+    for line in re.split(r"\n+", text):
+        if not MISSING.search(line):
+            continue
+        for d in _dates(line):
+            for c in all_chunks:
+                if c["text"] in sent:
+                    continue
+                title = (c.get("section") or "") + " " + c["text"].split("\n", 1)[0]
+                if d in _dates(title):
+                    label = (c.get("section") or c["text"].split("\n", 1)[0])[:70]
+                    found.append(f"{label} (page {c.get('page_start', '?')})")
+    found = sorted(set(found))
+    return (["a line says the content is missing, but the file has a section for that date that was NOT sent to the model: "
+             + "; ".join(found[:4]) + ". Ask about it directly."] if found else [])
+
+
+def check(text, chunks, all_chunks=()):
     """Run every check. Never raises: a broken check becomes a warning instead of a crash."""
     out = []
     for name, fn in (("quotes", lambda: check_quotes(text, chunks)),
                      ("company sources", lambda: check_company_sources(text, chunks)),
-                     ("opinions", lambda: check_opinions(text))):
+                     ("roles", lambda: check_roles(text, chunks)),
+                     ("opinions", lambda: check_opinions(text)),
+                     ("non-response", lambda: check_nonresponse(text)),
+                     ("gaps", lambda: check_gaps(text, chunks, all_chunks))):
         try:
             out += fn()
         except Exception as exc:                 # keep the answer even if one check fails

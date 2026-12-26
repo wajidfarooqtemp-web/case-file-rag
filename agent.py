@@ -8,9 +8,10 @@ import llm_chain
 import tools
 from rag import TOP_K, unsupported_numbers   # unsupported_numbers is re-exported for the tests
 
-MAX_TOOL_CALLS = 5      # evidence steps per question, including the automatic first search and the analysis searches
+MAX_TOOL_CALLS = 6      # evidence steps per question, including the automatic first search and the analysis searches
 MAX_PARTS = 2           # most extra searches that question analysis may add
-MAX_EVIDENCE = 12       # chunks sent to the final answer
+MAX_EVIDENCE = 16       # chunks sent to the final answer
+COVER_PER_PART = 3      # coverage search: documents (sections) guaranteed from every part of the file
 MAX_SECONDS = 120       # stop gathering evidence after this long
 PREVIEW_CHARS = 400     # how much of each chunk the planner sees
 LOG_FILE = "agent_log.jsonl"
@@ -231,6 +232,25 @@ def ask(question, part=None):
                 steps.append({"tool": "analysis_search", "args": {"query": sub},
                               "new_chunks": absorb(res.get("results", []))})
 
+        # Coverage: make sure every part of the file (their documents, our letters, summaries) is
+        # represented, so a question about "each side" cannot be answered from one side only.
+        protected = set()
+        if os.environ.get("ENABLE_COVERAGE", "1") == "1" and full_part is None:
+            added = 0
+            for p in sorted({c["part"] for c in rag.chunks}):
+                got, titles = [], set()
+                for i in rag.ranked(question, p):          # best first, inside this part only
+                    title = rag.chunks[i].get("section", "")
+                    if title in titles:                    # one chunk per document: five chunks of the same
+                        continue                           # reply would hide the other replies
+                    titles.add(title)
+                    got.append(tools._pack(rag.chunks[i]))
+                    if len(got) >= COVER_PER_PART:
+                        break
+                protected.update(c["id"] for c in got)     # these survive the trim below
+                added += absorb(got)
+            steps.append({"tool": "coverage_search", "args": {"documents_per_part": COVER_PER_PART}, "new_chunks": added})
+
         while len(steps) < MAX_TOOL_CALLS and time.time() - t0 < MAX_SECONDS:
             try:
                 action = plan(question, evidence, len(steps), notes, calls)
@@ -270,10 +290,16 @@ def ask(question, part=None):
 
         chunks = list(evidence.values())
         if len(chunks) > MAX_EVIDENCE:
-            scores = np.array(list(rag.reranker.rerank(
-                question, [c["text"] for c in chunks]
-            )))
-            chunks = [chunks[j] for j in np.argsort(-scores)[:MAX_EVIDENCE]]
+            keep = [c for c in chunks if c["id"] in protected]        # coverage chunks are never trimmed
+            rest = [c for c in chunks if c["id"] not in protected]
+            room = max(MAX_EVIDENCE - len(keep), 0)
+            if len(rest) > room:
+                if rag.reranker is not None:
+                    scores = np.array(list(rag.reranker.rerank(question, [c["text"] for c in rest])))
+                    rest = [rest[j] for j in np.argsort(-scores)[:room]]
+                else:                                                 # demo: no reranker, keep search order
+                    rest = rest[:room]
+            chunks = keep + rest
 
         r = rag.answer_from(question, chunks)
         calls[0] += r["llm_calls"]
