@@ -231,8 +231,8 @@ class RAG:
                 if fixed.strip() and not leaked(fixed):
                     text = fixed
                     warnings.append("one statement was automatically reworded to say it rests on the employee's account")
-            except Exception:
-                pass
+            except Exception as exc:
+                warnings.append("auto-reword failed: " + str(exc)[:100])
         cited = sorted({int(n) for n in re.findall(r"\[S(\d+)\]", text)})
         if NOT_FOUND.lower() not in text.lower() and not cited and text != LEAK_REPLY:
             warnings.append("the answer has no citations")

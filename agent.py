@@ -8,10 +8,11 @@ import llm_chain
 import tools
 from rag import TOP_K, unsupported_numbers   # unsupported_numbers is re-exported for the tests
 
-MAX_TOOL_CALLS = 4      # evidence steps per question, including the automatic first search
+MAX_TOOL_CALLS = 5      # evidence steps per question, including the automatic first search and the analysis searches
+MAX_PARTS = 2           # most extra searches that question analysis may add
 MAX_EVIDENCE = 12       # chunks sent to the final answer
 MAX_SECONDS = 120       # stop gathering evidence after this long
-PREVIEW_CHARS = 170     # how much of each chunk the planner sees
+PREVIEW_CHARS = 400     # how much of each chunk the planner sees
 LOG_FILE = "agent_log.jsonl"
 ACTIONS = ("answer", "search_case", "read_pages")
 ACTION_HELP = """search_case: finds the 5 most relevant chunks for a query. The optional "part" is one of company, letters, summary, lawyer.
@@ -43,6 +44,50 @@ EVIDENCE SO FAR:
 <<EVIDENCE>>"""
 
 
+ANALYZER = """You prepare searches for one legal case file. In this step you never answer the question.
+Split the QUESTION into the separate facts that must be found to answer it. Reply with ONE JSON object and nothing else:
+{"parts": ["short search query", "another short search query"]}
+
+RULES
+- Give 1 or 2 queries of a few words each, using words a document in the file would use (names, dates, document types).
+- If the question asks for only one fact, give one query.
+- Do not repeat the question word for word.
+
+QUESTION: <<QUESTION>>"""
+
+
+def parse_parts(text, question):
+    """Turn the analyzer's reply into a clean list of search queries. Bad replies give []."""
+    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", (text or "").strip())
+    try:
+        obj = json.loads(text)
+    except ValueError:                     # not valid JSON: skip analysis, do not crash
+        return []
+    parts = obj.get("parts") if isinstance(obj, dict) else None
+    if not isinstance(parts, list):
+        return []
+    out, seen_q = [], {question.strip().lower()}
+    for p in parts:
+        q = " ".join(str(p).split())[:150]  # one line, at most 150 characters
+        if q and q.lower() not in seen_q:   # drop empties, repeats and the question itself
+            seen_q.add(q.lower())
+            out.append(q)
+    return out[:MAX_PARTS]
+
+
+def analyze(question, calls, extra):
+    """Step 1 of agentic RAG: one LLM call that splits the question into search queries."""
+    try:
+        text, _tag = llm_chain.complete(
+            ANALYZER.replace("<<QUESTION>>", question),
+            timeout=60, rounds=1, effort="low", json_mode=True)
+        calls[0] += 1
+        return parse_parts(text, question)
+    except Exception as exc:               # analysis is optional: the agent still works without it
+        extra.append(f"question analysis skipped: {str(exc)[:150]}")
+        return []
+
+
 def route(question):
     """Conditional router: ('agent' | 'single', reason). Heuristic, tune it from your own results."""
     q = " " + " ".join(question.lower().split()) + " "
@@ -65,7 +110,7 @@ def parse_action(text):
     for t in tries:
         try:
             obj = json.loads(t)
-        except Exception:
+        except ValueError:      # not valid JSON: try the next candidate
             continue
         if isinstance(obj, dict) and str(obj.get("action", "")).strip().lower() in ACTIONS:
             obj["action"] = str(obj["action"]).strip().lower()
@@ -154,6 +199,21 @@ def ask(question, part=None):
             "new_chunks": absorb(first),
         })
         seen.add(("search_case", question.lower(), (full_part or "").lower()))
+
+        # Step 1 (question analysis): search each separate fact the question needs.
+        if os.environ.get("ENABLE_ANALYSIS", "1") == "1":
+            for sub in analyze(question, calls, extra):
+                if len(steps) >= MAX_TOOL_CALLS:
+                    break
+                skey = ("search_case", sub.lower(), (full_part or "").lower())
+                if skey in seen:
+                    continue
+                seen.add(skey)
+                res = tools.search_case(sub, full_part)
+                if "error" in res:
+                    continue
+                steps.append({"tool": "analysis_search", "args": {"query": sub},
+                              "new_chunks": absorb(res.get("results", []))})
 
         while len(steps) < MAX_TOOL_CALLS and time.time() - t0 < MAX_SECONDS:
             try:
