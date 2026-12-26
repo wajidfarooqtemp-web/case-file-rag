@@ -365,7 +365,9 @@ class H(BaseHTTPRequestHandler):
             return self._json(415, {"error": "Unsupported media type"})
         if state["rag"] is None:
             if state["error"]:
-                return self._json(500, {"error": "Startup failed: " + state["error"]})
+                # Public visitors get a generic message; the real text stays in the server log (line 63).
+                msg = "The service failed to start. Please try again later." if PUBLIC_DEMO else "Startup failed: " + state["error"]
+                return self._json(500, {"error": msg})
             return self._json(503, {"error": "The demo is waking up. Try again in about 30 seconds."})
         try:
             n = int(self.headers.get("Content-Length", 0))
