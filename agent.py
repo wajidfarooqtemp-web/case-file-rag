@@ -52,8 +52,24 @@ RULES
 - Give 1 or 2 queries of a few words each, using words a document in the file would use (names, dates, document types).
 - If the question asks for only one fact, give one query.
 - Do not repeat the question word for word.
+- Use only words, names and topics that appear in the QUESTION. Do not add new topics, people, documents or ideas of your own.
 
 QUESTION: <<QUESTION>>"""
+
+
+STOP = {"the", "and", "for", "was", "were", "are", "any", "did", "does", "that", "this", "with",
+        "from", "what", "when", "who", "why", "how", "has", "have", "had", "his", "her", "their", "there"}
+
+
+def _stems(text):
+    """Content words of a text, cut to 5 letters so 'terminated' matches 'termination'."""
+    return {w[:5] for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) > 2 and w not in STOP}
+
+
+def on_topic(query, question):
+    """True if at least half of the query's content words come from the question."""
+    words = _stems(query)
+    return bool(words) and len(words & _stems(question)) / len(words) >= 0.5
 
 
 def parse_parts(text, question):
@@ -69,7 +85,7 @@ def parse_parts(text, question):
     out, seen_q = [], {question.strip().lower()}
     for p in parts:
         q = " ".join(str(p).split())[:150]  # one line, at most 150 characters
-        if q and q.lower() not in seen_q:   # drop empties, repeats and the question itself
+        if q and q.lower() not in seen_q and on_topic(q, question):   # drop empties, repeats, the question itself and invented topics
             seen_q.add(q.lower())
             out.append(q)
     return out[:MAX_PARTS]
