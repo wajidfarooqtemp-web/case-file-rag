@@ -7,6 +7,25 @@ COOLDOWN = 60
 _cool = {}
 _dead = set()
 LAST = {"tag": ""}          # which provider/model wrote the most recent answer (read by app.py for its log)
+# --- Daily usage cap (the local version of a cloud budget alert + hard limit) ---
+# MAX_LLM_CALLS_PER_DAY=0 (or unset) means "no cap", so nothing changes unless you set it.
+_usage = {"day": "", "n": 0, "warned": False}
+
+
+def _count_call():
+    """Count one model call for today. Warn once at 80%, refuse at 100%."""
+    cap = int(os.environ.get("MAX_LLM_CALLS_PER_DAY", "0") or 0)
+    if cap <= 0:
+        return
+    today = time.strftime("%Y-%m-%d")
+    if _usage["day"] != today:                      # new day: start again from zero
+        _usage.update(day=today, n=0, warned=False)
+    if _usage["n"] >= cap:
+        raise RuntimeError(f"Daily model-call limit reached ({cap}). Try again tomorrow.")
+    _usage["n"] += 1
+    if not _usage["warned"] and _usage["n"] >= 0.8 * cap:
+        _usage["warned"] = True
+        print(f"NOTE: {_usage['n']} of {cap} daily model calls used (80% alert).", flush=True)
 
 
 def _models(var):
@@ -40,6 +59,7 @@ def _body(model, prompt, effort, json_mode):
 
 
 def complete(prompt, timeout=90, rounds=2, effort="medium", json_mode=False):
+    _count_call()          # enforce the daily cap before any provider is contacted
     cands = candidates()
     if not cands:
         raise RuntimeError("No provider configured: set GROQ_API_KEY + GROQ_MODELS (and optionally GEMINI_API_KEY + GEMINI_MODELS)")
