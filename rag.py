@@ -1,4 +1,4 @@
-import datetime, json, os, re, sys, time
+import datetime, json, os, re, sys, threading, time
 from pathlib import Path
 import numpy as np
 import requests
@@ -18,6 +18,9 @@ CANDIDATES = 30      # chunks the search hands to the reranker
 TOP_K = 10            # chunks the LLM gets to read
 API = "https://openrouter.ai/api/v1"
 NOT_FOUND = "Not found in the case file."
+# Where the vector half of the search reads its vectors from. "numpy" = vectors.npy (default).
+# "pgvector" = a PostgreSQL table (practice setup; set the PG_* settings below).
+VECTOR_STORE = os.environ.get("VECTOR_STORE", "numpy").strip().lower()
 FILTERS = {"company:": "Their replies and documents", "letters:": "Letters we sent",
            "summary:": "Case summary and chronology", "lawyer:": "Lawyer version"}
 
@@ -176,6 +179,9 @@ class RAG:
                          else TextCrossEncoder(model_name=RERANK_MODEL))
         self.bm25 = BM25Okapi([tokens(c["text"]) for c in self.chunks])
         self.models = None
+        self.pg = None
+        if VECTOR_STORE == "pgvector":
+            self._connect_pg()
 
     def _top(self, scores, n, part):
         scores = np.asarray(scores, dtype="float64")
@@ -184,8 +190,46 @@ class RAG:
             scores = np.where(keep, scores, -1e9)
         return [int(i) for i in np.argsort(-scores)[:n] if scores[i] > -1e8]
 
+    def _connect_pg(self):
+        """Open a connection to PostgreSQL and check it holds the same chunks as chunks.jsonl."""
+        import pg8000.native          # imported here, so the default numpy mode never needs pg8000
+        table = os.environ.get("PG_TABLE", "demo_chunks")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", table):     # the name goes into SQL text, so allow plain names only
+            sys.exit(f"PG_TABLE={table!r} is not a plain table name.")
+        self.pg_table = table
+        self.pg_lock = threading.Lock()                             # one connection, several visitors: take turns
+        self.pg = pg8000.native.Connection(
+            user=os.environ.get("PG_USER", "rag_reader"),            # the read-only user
+            password=os.environ["PG_PASSWORD"],
+            host=os.environ.get("PG_HOST", "127.0.0.1"),
+            port=int(os.environ.get("PG_PORT", "5433")),
+            database=os.environ.get("PG_DB", "postgres"))
+        rows = self.pg.run(f"SELECT count(*) FROM {table}")
+        if rows[0][0] != len(self.chunks):                          # same stale-index guard as for vectors.npy
+            sys.exit(f"{table} holds {rows[0][0]} rows but chunks.jsonl has {len(self.chunks)} chunks. Reload it.")
+        self.pg_index = {c["id"]: i for i, c in enumerate(self.chunks)}   # chunk id -> position in self.chunks
+        print(f"Vector search: PostgreSQL table {table}", flush=True)
+
+    def _pg_rank(self, qv, n, part):
+        """Ask PostgreSQL for the n chunks closest (cosine distance) to the question vector."""
+        vec = "[" + ",".join(f"{float(x):.7g}" for x in qv) + "]"    # pgvector's text form: [0.1,0.2,...]
+        sql = (f"SELECT id FROM {self.pg_table} "
+               + ("WHERE part = :part " if part else "")
+               + "ORDER BY embedding <=> CAST(:qv AS vector) LIMIT :n")
+        args = {"qv": vec, "n": n}
+        if part:
+            args["part"] = part
+        with self.pg_lock:
+            rows = self.pg.run(sql, **args)
+        return [self.pg_index[r[0]] for r in rows]
+
     def vector_rank(self, q, n=CANDIDATES, part=None):
         qv = embed(self.embedder, [QUERY_PREFIX + q])[0]
+        if self.pg is not None:
+            try:
+                return self._pg_rank(qv, n, part)
+            except Exception as exc:                                 # never leave the visitor without an answer
+                print(f"NOTE: PostgreSQL search failed ({str(exc)[:80]}); using vectors.npy instead.", flush=True)
         return self._top(self.vectors @ qv, n, part)
 
     def bm25_rank(self, q, n=CANDIDATES, part=None):
